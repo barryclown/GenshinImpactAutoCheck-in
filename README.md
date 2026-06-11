@@ -76,3 +76,7 @@ python -m PyInstaller GenshinSignin.spec --noconfirm
 ## 隱私
 
 只用 Python 標準函式庫 + `browser_cookie3`，不儲存帳號密碼；Cookie 只在本機讀取、只送往 HoYoLAB 官方 API。`settings.json`（含你的 Webhook 與貼上的 Cookie）與 `signin.log` 都只存在本機，且已被 `.gitignore` 排除。
+
+## 免責聲明
+
+本專案僅供程式語言學習與技術交流使用。使用此自動化工具可能違反官方服務條款，任何因使用本腳本而導致的帳號封禁、資料遺失或其他損失，均由使用者自行承擔，開發者概不負責。
