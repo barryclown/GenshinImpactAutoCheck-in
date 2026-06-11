@@ -1,0 +1,11 @@
+# 個人憑證與本機設定 —— 絕對不能上傳
+cookie.txt
+discord_webhook.txt
+settings.json
+signin.log
+
+# 打包產物
+build/
+dist/
+__pycache__/
+*.pyc
