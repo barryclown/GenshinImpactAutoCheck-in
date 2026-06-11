@@ -53,8 +53,9 @@ SOURCE_LABELS = {
 # 找不到可用 Cookie 時的對應提示（防呆）
 COOKIE_HINTS = {
     "no_lib": "程式缺少 browser_cookie3 套件，請改在設定視窗貼上 Cookie。",
-    "no_firefox": "偵測不到 Firefox（未安裝或找不到設定檔）。請先安裝 Firefox 並登入 hoyolab，或在設定視窗貼上 Cookie。",
+    "no_firefox": "偵測不到 Firefox（未安裝或找不到設定檔）。請先安裝 Firefox 並登入 hoyolab，或在設定視窗貼上 Cookie（Chrome/Edge 玩家用這個方式）。",
     "not_logged_in": "Firefox 沒有 hoyolab 的登入資料（沒登入過或登入已過期）。請開啟 Firefox 登入 https://www.hoyolab.com 後再試一次。",
+    "none_configured": "沒有勾選 Firefox 主帳號、也沒有貼任何 Cookie。請開設定視窗：有 Firefox 就勾主帳號，沒有就把 Cookie 貼進手動欄位。",
 }
 
 LANG = "zh-tw"
@@ -399,29 +400,40 @@ def _cookie_from_browser():
 
 def _collect_cookies(settings):
     """收集所有要簽的帳號 Cookie。
-    回傳 (cookie清單, 警告訊息清單, 診斷碼)；清單可能為空。
-    優先序：環境變數 COOKIE（蓋過全部）→ Firefox 自動抓 + 設定的額外帳號 → cookie.txt 備援。
+    回傳 (cookie清單, 警告清單, 提示清單, 診斷碼)；
+    警告會讓本次結果算「有問題」，提示則不影響成敗。
+    優先序：環境變數 COOKIE（蓋過全部）→ Firefox 自動抓 + 手動貼的 Cookie → cookie.txt 備援。
     """
     raw = os.environ.get("COOKIE", "").strip()
     if raw:
         cookies = [c.strip() for c in raw.replace("#", "\n").splitlines() if c.strip()]
-        return cookies, [], "ok"
+        return cookies, [], [], "ok"
 
     cookies = []
     warns = []
-    diag = "ok"
+    infos = []
+    diag = "none_configured"
+    ff_fail = None
     if settings.get("firefox_account", True):
         ck, diag = _cookie_from_browser()
         if ck:
             cookies.append(ck)
         else:
-            hint = COOKIE_HINTS.get(diag, COOKIE_HINTS["not_logged_in"])
-            warns.append(f"⚠️ Firefox 帳號未抓到 Cookie：{hint}")
+            ff_fail = diag
 
     for ck in settings.get("extra_cookies", []):
         ck = str(ck).strip()
         if ck:
             cookies.append(ck)
+
+    if ff_fail:
+        if cookies and ff_fail in ("no_firefox", "no_lib"):
+            # Chrome/Edge 玩家的正常情況：沒有 Firefox 但有手動貼 Cookie，不算失敗
+            infos.append("💡 沒偵測到 Firefox，改用貼上的 Cookie 簽到。"
+                         "（沒有 Firefox 的玩家可在設定視窗取消「主帳號」勾選，此提示就不會再出現）")
+        else:
+            hint = COOKIE_HINTS.get(ff_fail, COOKIE_HINTS["not_logged_in"])
+            warns.append(f"⚠️ Firefox 帳號未抓到 Cookie：{hint}")
 
     if not cookies:
         path = os.path.join(base_dir(), "cookie.txt")
@@ -434,7 +446,7 @@ def _collect_cookies(settings):
                 log("🍪 使用 cookie.txt 的 Cookie（其他來源都沒抓到）")
                 cookies = [c.strip() for c in text.replace("#", "\n").splitlines()
                            if c.strip()]
-    return cookies, warns, diag
+    return cookies, warns, infos, diag
 
 
 # ---------------------------------------------------------------- 視窗
@@ -633,8 +645,8 @@ def do_signin(source="manual", settings=None):
         notify_discord(f"{label}：⚠️ 無網路連線，這次未簽到（排程會稍後自動重試）", settings)
         return False, "⚠️ 無網路連線，這次未簽到（排程會稍後自動重試）"
 
-    cookies, warns, diag = _collect_cookies(settings)
-    for w in warns:
+    cookies, warns, infos, diag = _collect_cookies(settings)
+    for w in warns + infos:
         log(w)
     if not cookies:
         hint = COOKIE_HINTS.get(diag, COOKIE_HINTS["not_logged_in"])
@@ -642,8 +654,8 @@ def do_signin(source="manual", settings=None):
         notify_discord(f"{label}：❌ 找不到可用 Cookie\n{hint}", settings)
         return False, f"❌ 找不到可用 Cookie\n{hint}"
 
-    all_ok = not warns  # Firefox 帳號該抓卻沒抓到也算「有問題」
-    results = list(warns)
+    all_ok = not warns  # Firefox 帳號該抓卻沒抓到（登入過期等）才算「有問題」
+    results = warns + infos
     for i, ck in enumerate(cookies, 1):
         for gid in enabled_games:
             ok, line = sign_one(ck, i, GAMES[gid])
@@ -704,17 +716,23 @@ def open_ui():
     f_acc = ttk.LabelFrame(body, text="帳號", padding=8)
     f_acc.grid(row=2, column=0, sticky="ew", **pad)
     v_ff = tk.BooleanVar(value=s["firefox_account"])
-    ttk.Checkbutton(f_acc, text="主帳號：自動抓取 Firefox 登入的 HoYoLAB（建議）",
+    ttk.Checkbutton(f_acc, text="主帳號：自動抓取 Firefox 登入的 HoYoLAB"
+                               "（沒有用 Firefox 就取消勾選）",
                     variable=v_ff).grid(row=0, column=0, sticky="w")
-    ttk.Label(f_acc, text="額外帳號 Cookie（一行一個，沒有就留空；"
-                          "過期時要自己重貼）：").grid(row=1, column=0, sticky="w")
+    ttk.Label(f_acc, text="手動貼 Cookie（一行一個帳號；Chrome/Edge 玩家"
+                          "或多帳號用這裡，過期要重貼）：").grid(row=1, column=0, sticky="w")
 
     def show_cookie_help():
         messagebox.showinfo(
             "怎麼取得 Cookie？",
-            "只有「另一個 HoYoLAB 帳號」才需要貼 Cookie。\n"
+            "什麼時候需要貼 Cookie？\n"
+            "・你平常用 Chrome / Edge、沒有用 Firefox\n"
+            "　→ 把你帳號的 Cookie 貼在下面，並取消上面\n"
+            "　　「主帳號」的勾選\n"
+            "・想多簽「另一個 HoYoLAB 帳號」→ 一行貼一個\n"
+            "\n"
             "同一個帳號的原神／星穹鐵道／絕區零共用同一份，\n"
-            "上面勾選遊戲就會一起簽，不用貼。\n"
+            "上面勾選遊戲就會一起簽，不用各貼一次。\n"
             "\n"
             "取得步驟（用任何瀏覽器都可以）：\n"
             "1. 開無痕視窗，登入要加的帳號 https://www.hoyolab.com\n"
@@ -785,7 +803,7 @@ def open_ui():
             which = "、".join(f"第 {i} 行" for i in bad)
             if not messagebox.askyesno(
                     "Cookie 看起來不對",
-                    f"額外帳號的 {which} 缺少登入憑證（ltoken_v2），"
+                    f"手動貼的 Cookie {which} 缺少登入憑證（ltoken_v2），"
                     "可能複製不完整，簽到多半會失敗。\n\n"
                     "（按「❓ 怎麼取得 Cookie？」看正確複製方式）\n\n"
                     "仍要繼續嗎？"):
